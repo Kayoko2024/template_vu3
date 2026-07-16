@@ -33,9 +33,8 @@ const imageUrl = ref('')
 // ECharts 实例
 let barChartInstance = null  // 柱状图实例
 let pieChartInstance = null  // 饼图实例
-const chartData = ref([])    // 统一统计数据 [{name, value}]
+const chartData = ref([])    // 统一统计数据
 
-// ========== 分页列表查询 ==========
 const getUsers = () => {
   const user = {
     pageNo: pageNo.value,
@@ -45,14 +44,14 @@ const getUsers = () => {
   _pageListUser(user).then(res => {
     users.value = res.data.records
     totals.value = res.data.total
-    // 列表刷新后同步更新统计图表
+
     getRoleStat()
   }).catch(() => {
     ElMessage.error('用户列表加载失败')
   })
 }
 
-// ========== 角色统计（双图共用一份数据） ==========
+
 const getRoleStat = () => {
   _listAllUser().then(res => {
     const allUserList = res.data || []
@@ -68,7 +67,6 @@ const getRoleStat = () => {
       value: groupObj[key]
     }))
 
-    // 同时渲染两个图表
     renderBarChart()
     renderPieChart()
   }).catch(() => {
@@ -76,7 +74,6 @@ const getRoleStat = () => {
   })
 }
 
-// ========== 渲染柱状图 ==========
 const renderBarChart = () => {
   const dom = document.getElementById('barChart')
   if (!dom) return
@@ -120,7 +117,6 @@ const renderBarChart = () => {
   barChartInstance.setOption(option)
 }
 
-// ========== 渲染饼图 ==========
 const renderPieChart = () => {
   const dom = document.getElementById('pieChart')
   if (!dom) return
@@ -160,13 +156,11 @@ const renderPieChart = () => {
   pieChartInstance.setOption(option)
 }
 
-// 窗口自适应
 const handleResize = () => {
   barChartInstance?.resize()
   pieChartInstance?.resize()
 }
 
-// ========== 分页 ==========
 const handleSizeChange = (value) => {
   pageSize.value = value
   getUsers()
@@ -177,7 +171,6 @@ const handleCurrentChange = (value) => {
   getUsers()
 }
 
-// ========== 删除 ==========
 const removeUser = (row) => {
   ElMessageBox.confirm(
       '删除后数据无法恢复，是否继续',
@@ -216,13 +209,12 @@ const removeUsers = () => {
   }).catch(() => {})
 }
 
-// ========== 编辑 ==========
 const showUpdateDialog = (obj) => {
   selectUser.value = JSON.parse(JSON.stringify(obj))
   imageUrl.value = ''
-  // 统一使用数据库字段 avater
-  if (selectUser.value.avater) {
-    imageUrl.value = 'http://127.0.0.1:8080' + selectUser.value.avater
+
+  if (selectUser.value.avatar) {
+    imageUrl.value = 'http://127.0.0.1:8080' + selectUser.value.avatar
   }
   dialogVisible.value = true
 }
@@ -235,7 +227,6 @@ const updateUser = () => {
   })
 }
 
-// ========== 新增 ==========
 const handleAdd = () => {
   addUserForm.value = {
     loginName: '',
@@ -278,12 +269,11 @@ const handleSearch = () => {
 // ========== 头像上传 ==========
 const handleAvatarSuccess = (response, uploadFile) => {
   imageUrl.value = URL.createObjectURL(uploadFile.raw)
-  selectUser.value.avatar = response.url // 匹配数据库 avater 字段
+  selectUser.value.avatar = response.url
 }
 
 const beforeAvatarUpload = (rawFile) => true
 
-// ========== 生命周期 ==========
 onMounted(() => {
   getUsers()
   window.addEventListener('resize', handleResize)
@@ -311,7 +301,7 @@ onUnmounted(() => {
       </div>
     </template>
 
-    <!-- 双图布局：左柱状图、右饼图 -->
+
     <el-row :gutter="20" style="margin-bottom: 20px;">
       <el-col :span="12">
         <div id="barChart" style="width: 100%; height: 400px;"></div>
