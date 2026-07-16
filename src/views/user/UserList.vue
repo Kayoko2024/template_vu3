@@ -1,16 +1,15 @@
 <script setup>
-import {ref, onMounted, nextTick, watch} from "vue";
-import {_addUser, _pageListUser, _removeUserById, _removeUserByIds, _updateUser, _listAllUser} from "@/api/user";
+import { ref, onMounted, onUnmounted } from "vue";
 import {
-  Check,
-  Plus,
-  Delete,
-  Edit,
-  Message,
-  Search,
-  Star,
-} from '@element-plus/icons-vue'
-import {ElMessage, ElMessageBox} from "element-plus";
+  _addUser,
+  _pageListUser,
+  _removeUserById,
+  _removeUserByIds,
+  _updateUser,
+  _listAllUser
+} from "@/api/user";
+import { Plus, Delete, Edit } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from "element-plus";
 import * as echarts from 'echarts';
 
 const loading = ref(false)
@@ -27,66 +26,116 @@ const addUserForm = ref({
   loginName: '',
   password: '',
   remark: '',
-  role: 'student' // 默认学生
+  role: 'student'
 })
 const imageUrl = ref('')
 
-// ECharts相关
-let chartInstance = null
-const chartData = ref([]) // 图表数据 [{name:角色名, value:人数}]
+// ECharts 实例
+let barChartInstance = null  // 柱状图实例
+let pieChartInstance = null  // 饼图实例
+const chartData = ref([])    // 统一统计数据 [{name, value}]
 
-// 分页列表查询
-const getUsers = () =>{
+// ========== 分页列表查询 ==========
+const getUsers = () => {
   const user = {
-    pageNo:pageNo.value,
-    pageSize:pageSize.value,
-    loginName:loginName.value
+    pageNo: pageNo.value,
+    pageSize: pageSize.value,
+    loginName: loginName.value
   }
-  _pageListUser(user).then(
-      res => {
-        users.value = res.data.records
-        totals.value = res.data.total
-        getRoleStat()
-      }
-  )
-}
-
-const getRoleStat = async () => {
-  const res = await _listAllUser()
-  const allUserList = res.data
-
-  const groupObj = {}
-  allUserList.forEach(item => {
-    const roleName = item.role || '未分配角色'
-    if(groupObj[roleName]){
-      groupObj[roleName] += 1
-    }else{
-      groupObj[roleName] = 1
-    }
+  _pageListUser(user).then(res => {
+    users.value = res.data.records
+    totals.value = res.data.total
+    // 列表刷新后同步更新统计图表
+    getRoleStat()
+  }).catch(() => {
+    ElMessage.error('用户列表加载失败')
   })
-
-  chartData.value = Object.keys(groupObj).map(key => ({
-    name: key,
-    value: groupObj[key]
-  }))
-
-  renderChart()
 }
 
-// 渲染饼图
-const renderChart = () => {
-  const dom = document.getElementById('roleChart')
-  if(!dom) return
+// ========== 角色统计（双图共用一份数据） ==========
+const getRoleStat = () => {
+  _listAllUser().then(res => {
+    const allUserList = res.data || []
+    const groupObj = {}
 
-  if(chartInstance) chartInstance.dispose()
-  chartInstance = echarts.init(dom)
+    allUserList.forEach(item => {
+      const roleName = item.role || '未分配角色'
+      groupObj[roleName] = (groupObj[roleName] || 0) + 1
+    })
+
+    chartData.value = Object.keys(groupObj).map(key => ({
+      name: key,
+      value: groupObj[key]
+    }))
+
+    // 同时渲染两个图表
+    renderBarChart()
+    renderPieChart()
+  }).catch(() => {
+    ElMessage.error('统计数据加载失败')
+  })
+}
+
+// ========== 渲染柱状图 ==========
+const renderBarChart = () => {
+  const dom = document.getElementById('barChart')
+  if (!dom) return
+
+  if (barChartInstance) barChartInstance.dispose()
+  barChartInstance = echarts.init(dom)
+
+  const xAxisData = chartData.value.map(item => item.name)
+  const seriesData = chartData.value.map(item => item.value)
+
   const option = {
     title: {
-      text: '各角色用户数量统计',
+      text: '各角色用户数量柱状图',
       left: 'center'
     },
     tooltip: {
-      trigger: 'item'
+      trigger: 'axis',
+      formatter: '{b}: {c}人'
+    },
+    xAxis: {
+      type: 'category',
+      data: xAxisData,
+      axisLabel: { interval: 0 }
+    },
+    yAxis: {
+      type: 'value',
+      name: '人数'
+    },
+    series: [
+      {
+        name: '用户数量',
+        type: 'bar',
+        data: seriesData,
+        barWidth: '40%',
+        itemStyle: {
+          color: '#409EFF'
+        }
+      }
+    ]
+  }
+  barChartInstance.setOption(option)
+}
+
+// ========== 渲染饼图 ==========
+const renderPieChart = () => {
+  const dom = document.getElementById('pieChart')
+  if (!dom) return
+
+  if (pieChartInstance) pieChartInstance.dispose()
+  pieChartInstance = echarts.init(dom)
+
+  const option = {
+    title: {
+      text: '各角色用户占比饼图',
+      left: 'center'
+    },
+    tooltip: {
+      trigger: 'item',
+      formatter: '{b}: {c}人 ({d}%)'
     },
     legend: {
       orient: 'vertical',
@@ -108,107 +157,86 @@ const renderChart = () => {
       }
     ]
   }
-  chartInstance.setOption(option)
+  pieChartInstance.setOption(option)
 }
 
-// 页面加载初始化
-onMounted(async () => {
-  await getUsers()
-  await nextTick()
-  getRoleStat()
-})
+// 窗口自适应
+const handleResize = () => {
+  barChartInstance?.resize()
+  pieChartInstance?.resize()
+}
 
-// 窗口自适应图表
-window.addEventListener('resize', () => {
-  chartInstance?.resize()
-})
-
-const handleSizeChange =(value)=>{
-  pageSize.value= value;
+// ========== 分页 ==========
+const handleSizeChange = (value) => {
+  pageSize.value = value
   getUsers()
 }
 
-const handleCurrentChange=(value)=>{
-  pageNo.value= value
+const handleCurrentChange = (value) => {
+  pageNo.value = value
   getUsers()
 }
 
-const removeUser=(row)=>{
+// ========== 删除 ==========
+const removeUser = (row) => {
   ElMessageBox.confirm(
       '删除后数据无法恢复，是否继续',
       '警告',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning',
+      { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
+  ).then(() => {
+    _removeUserById(row.id).then(res => {
+      if (res.data) {
+        ElMessage.success('删除成功')
+        getUsers()
       }
-  )
-      .then(() => {
-        _removeUserById(row.id).then(res => {
-          if(res.data){
-            ElMessage({
-              type: 'success',
-              message: '删除成功',
-            })
-            getUsers() // 自动刷新图表
-          }
-        })
-      })
-      .catch(() => {
-      })
+    })
+  }).catch(() => {})
 }
 
-const selectChange=(objs)=>{
-  removeIds.value=objs.map(user => user.id)
+const selectChange = (objs) => {
+  removeIds.value = objs.map(user => user.id)
 }
 
-const removeUsers=()=>{
+const removeUsers = () => {
+  if (removeIds.value.length === 0) {
+    ElMessage.warning('请先选择要删除的用户')
+    return
+  }
   ElMessageBox.confirm(
       '删除后数据无法恢复，是否继续',
       '警告',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning',
+      { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
+  ).then(() => {
+    _removeUserByIds({ ids: removeIds.value }).then(res => {
+      if (res.data) {
+        ElMessage.success('删除成功')
+        getUsers()
       }
-  )
-      .then(() => {
-        _removeUserByIds({ids:removeIds.value}).then(res => {
-          if(res.data){
-            ElMessage({
-              type: 'success',
-              message: '删除成功',
-            })
-            getUsers()
-          }
-        })
-      })
-      .catch(() => {
-      })
+    })
+  }).catch(() => {})
 }
 
-const showUpdateDialog=(obj)=>{
-  selectUser.value=JSON.parse(JSON.stringify(obj));
+// ========== 编辑 ==========
+const showUpdateDialog = (obj) => {
+  selectUser.value = JSON.parse(JSON.stringify(obj))
   imageUrl.value = ''
-  if(selectUser.value.avater){
+  // 统一使用数据库字段 avater
+  if (selectUser.value.avater) {
     imageUrl.value = 'http://127.0.0.1:8080' + selectUser.value.avater
   }
-  dialogVisible.value=true
+  dialogVisible.value = true
 }
 
-const updateUser=()=>{
-  _updateUser(selectUser.value).then(res=>{
-    ElMessage({
-      type: 'success',
-      message: '修改成功',
-    })
+const updateUser = () => {
+  _updateUser(selectUser.value).then(res => {
+    ElMessage.success('修改成功')
     dialogVisible.value = false
     getUsers()
   })
 }
 
+// ========== 新增 ==========
 const handleAdd = () => {
-  // 重置表单，新增角色字段
   addUserForm.value = {
     loginName: '',
     password: '',
@@ -219,17 +247,17 @@ const handleAdd = () => {
 }
 
 const handleAddSubmit = () => {
-  if(!addUserForm.value.loginName?.trim()){
+  if (!addUserForm.value.loginName?.trim()) {
     ElMessage.warning('请输入用户名')
     return
   }
-  if(!addUserForm.value.password?.trim()){
+  if (!addUserForm.value.password?.trim()) {
     ElMessage.warning('请输入密码')
     return
   }
 
   _addUser(addUserForm.value).then(res => {
-    if(res.data){
+    if (res.data) {
       ElMessage.success('添加用户成功')
       addDialogVisible.value = false
       getUsers()
@@ -237,27 +265,42 @@ const handleAddSubmit = () => {
   })
 }
 
-// 弹窗关闭回调
-const handleClose = (done) => {
-  done()
-}
-const handleAddClose = (done) => {
-  done()
-}
+// ========== 弹窗关闭 ==========
+const handleClose = (done) => done()
+const handleAddClose = (done) => done()
 
+// ========== 搜索 ==========
 const handleSearch = () => {
   pageNo.value = 1
   getUsers()
 }
 
+// ========== 头像上传 ==========
 const handleAvatarSuccess = (response, uploadFile) => {
   imageUrl.value = URL.createObjectURL(uploadFile.raw)
-  selectUser.value.avatar = response.url // 匹配数据库avatar字段
+  selectUser.value.avatar = response.url // 匹配数据库 avater 字段
 }
 
-const beforeAvatarUpload = (rawFile) => {
-  return true
-}
+const beforeAvatarUpload = (rawFile) => true
+
+// ========== 生命周期 ==========
+onMounted(() => {
+  getUsers()
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  // 销毁两个图表实例，防止内存泄漏
+  if (barChartInstance) {
+    barChartInstance.dispose()
+    barChartInstance = null
+  }
+  if (pieChartInstance) {
+    pieChartInstance.dispose()
+    pieChartInstance = null
+  }
+})
 </script>
 
 <template>
@@ -268,8 +311,15 @@ const beforeAvatarUpload = (rawFile) => {
       </div>
     </template>
 
-    <!-- ECharts 图表区域 -->
-    <div id="roleChart" style="width:100%;height:400px;margin-bottom:20px;"></div>
+    <!-- 双图布局：左柱状图、右饼图 -->
+    <el-row :gutter="20" style="margin-bottom: 20px;">
+      <el-col :span="12">
+        <div id="barChart" style="width: 100%; height: 400px;"></div>
+      </el-col>
+      <el-col :span="12">
+        <div id="pieChart" style="width: 100%; height: 400px;"></div>
+      </el-col>
+    </el-row>
 
     <div>
       <el-row>
@@ -286,38 +336,41 @@ const beforeAvatarUpload = (rawFile) => {
             <el-form-item>
               <el-button type="primary" @click="handleSearch">查询</el-button>
             </el-form-item>
-
           </el-form>
         </el-col>
-        <el-col :span="12" style="text-align:right">
+        <el-col :span="12" style="text-align: right">
           <el-button type="primary" @click="handleAdd">添加用户</el-button>
           <el-button type="danger" @click="removeUsers">删除选中</el-button>
         </el-col>
       </el-row>
 
       <el-table @selection-change="selectChange" :data="users" style="width: 100%">
-        <el-table-column type="selection"/>
+        <el-table-column type="selection" />
         <el-table-column prop="loginName" label="用户名" />
         <el-table-column prop="password" label="密码" />
         <el-table-column prop="role" label="角色" />
         <el-table-column prop="remark" label="备注" />
         <el-table-column label="头像">
           <template #default="scope">
-            <el-avatar :size="50" :src="scope.row.avatar" />
+            <el-avatar
+                :size="50"
+                :src="scope.row.avatar ? 'http://127.0.0.1:8080' + scope.row.avatar : ''"
+            />
           </template>
         </el-table-column>
         <el-table-column label="操作">
           <template #default="scope">
-            <el-button type="danger" :icon="Delete" circle  @click="removeUser(scope.row)"/>
-            <el-button type="primary" :icon="Edit" circle  @click="showUpdateDialog(scope.row)"/>
+            <el-button type="danger" :icon="Delete" circle @click="removeUser(scope.row)" />
+            <el-button type="primary" :icon="Edit" circle @click="showUpdateDialog(scope.row)" />
           </template>
         </el-table-column>
       </el-table>
+
       <el-pagination
           v-model:current-page="pageNo"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50, 100]"
-          background
+          :background="true"
           layout="total, sizes, prev, pager, next, jumper"
           :total="totals"
           @size-change="handleSizeChange"
@@ -325,45 +378,43 @@ const beforeAvatarUpload = (rawFile) => {
       />
     </div>
 
-    <!--用户编辑框-->
+    <!-- 修改用户弹窗 -->
     <el-dialog
         v-model="dialogVisible"
         title="修改用户"
         width="500"
         :before-close="handleClose"
     >
-      <span>
-        <el-form  label-width="auto" style="max-width: 600px">
-          <el-form-item label="用户名">
-            <el-input readonly v-model="selectUser.loginName"/>
-          </el-form-item>
-          <el-form-item label="角色">
-            <el-select v-model="selectUser.role" placeholder="选择角色">
-              <el-option label="管理员" value="admin"/>
-              <el-option label="教师" value="teacher"/>
-              <el-option label="学生" value="student"/>
-            </el-select>
-          </el-form-item>
-          <el-form-item label="密码">
-            <el-input  v-model="selectUser.password"/>
-          </el-form-item>
-          <el-form-item label="备注">
-            <el-input  v-model="selectUser.remark"/>
-          </el-form-item>
-          <el-form-item label="头像">
-            <el-upload
-                class="avatar-uploader"
-                action="/api/file/upload"
-                :show-file-list="false"
-                :on-success="handleAvatarSuccess"
-                :before-upload="beforeAvatarUpload"
-            >
-              <img v-if="imageUrl" :src="imageUrl" class="avatar"/>
-              <el-icon v-else class="avatar-uploader-icon"><Plus/></el-icon>
-            </el-upload>
-          </el-form-item>
-        </el-form>
-      </span>
+      <el-form label-width="auto" style="max-width: 600px">
+        <el-form-item label="用户名">
+          <el-input readonly v-model="selectUser.loginName" />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="selectUser.role" placeholder="选择角色">
+            <el-option label="管理员" value="admin" />
+            <el-option label="教师" value="teacher" />
+            <el-option label="学生" value="student" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input v-model="selectUser.password" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="selectUser.remark" />
+        </el-form-item>
+        <el-form-item label="头像">
+          <el-upload
+              class="avatar-uploader"
+              action="/api/file/upload"
+              :show-file-list="false"
+              :on-success="handleAvatarSuccess"
+              :before-upload="beforeAvatarUpload"
+          >
+            <img v-if="imageUrl" :src="imageUrl" class="avatar" />
+            <el-icon v-else class="avatar-uploader-icon"><Plus /></el-icon>
+          </el-upload>
+        </el-form-item>
+      </el-form>
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="dialogVisible = false">取消</el-button>
@@ -372,7 +423,7 @@ const beforeAvatarUpload = (rawFile) => {
       </template>
     </el-dialog>
 
-    <!--添加用户对话框-->
+    <!-- 添加用户弹窗 -->
     <el-dialog
         v-model="addDialogVisible"
         title="添加用户"
@@ -381,20 +432,20 @@ const beforeAvatarUpload = (rawFile) => {
     >
       <el-form label-width="auto" style="max-width: 600px">
         <el-form-item label="用户名">
-          <el-input v-model="addUserForm.loginName" placeholder="请输入用户名"/>
+          <el-input v-model="addUserForm.loginName" placeholder="请输入用户名" />
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="addUserForm.role" placeholder="选择角色">
-            <el-option label="管理员" value="admin"/>
-            <el-option label="教师" value="teacher"/>
-            <el-option label="学生" value="student"/>
+            <el-option label="管理员" value="admin" />
+            <el-option label="教师" value="teacher" />
+            <el-option label="学生" value="student" />
           </el-select>
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="addUserForm.password" placeholder="请输入密码"/>
+          <el-input v-model="addUserForm.password" placeholder="请输入密码" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="addUserForm.remark" placeholder="请输入备注"/>
+          <el-input v-model="addUserForm.remark" placeholder="请输入备注" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -433,5 +484,6 @@ const beforeAvatarUpload = (rawFile) => {
   width: 178px;
   height: 178px;
   text-align: center;
+  line-height: 178px;
 }
 </style>
