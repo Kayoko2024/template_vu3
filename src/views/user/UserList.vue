@@ -1,8 +1,9 @@
 <script setup>
-import {ref} from "vue";
-import {_addUser, _pageListUser, _removeUserById, _removeUserByIds, _updateUser} from "@/api/user";
+import {ref, onMounted, nextTick, watch} from "vue";
+import {_addUser, _pageListUser, _removeUserById, _removeUserByIds, _updateUser, _listAllUser} from "@/api/user";
 import {
   Check,
+  Plus,
   Delete,
   Edit,
   Message,
@@ -10,6 +11,7 @@ import {
   Star,
 } from '@element-plus/icons-vue'
 import {ElMessage, ElMessageBox} from "element-plus";
+import * as echarts from 'echarts';
 
 const loading = ref(false)
 const pageNo = ref(1)
@@ -24,9 +26,16 @@ const addDialogVisible = ref(false)
 const addUserForm = ref({
   loginName: '',
   password: '',
-  remark: ''
+  remark: '',
+  role: 'student' // 默认学生
 })
+const imageUrl = ref('')
 
+// ECharts相关
+let chartInstance = null
+const chartData = ref([]) // 图表数据 [{name:角色名, value:人数}]
+
+// 分页列表查询
 const getUsers = () =>{
   const user = {
     pageNo:pageNo.value,
@@ -37,10 +46,82 @@ const getUsers = () =>{
       res => {
         users.value = res.data.records
         totals.value = res.data.total
+        getRoleStat()
       }
   )
 }
-getUsers()
+
+const getRoleStat = async () => {
+  const res = await _listAllUser()
+  const allUserList = res.data
+
+  const groupObj = {}
+  allUserList.forEach(item => {
+    const roleName = item.role || '未分配角色'
+    if(groupObj[roleName]){
+      groupObj[roleName] += 1
+    }else{
+      groupObj[roleName] = 1
+    }
+  })
+
+  chartData.value = Object.keys(groupObj).map(key => ({
+    name: key,
+    value: groupObj[key]
+  }))
+
+  renderChart()
+}
+
+// 渲染饼图
+const renderChart = () => {
+  const dom = document.getElementById('roleChart')
+  if(!dom) return
+
+  if(chartInstance) chartInstance.dispose()
+  chartInstance = echarts.init(dom)
+  const option = {
+    title: {
+      text: '各角色用户数量统计',
+      left: 'center'
+    },
+    tooltip: {
+      trigger: 'item'
+    },
+    legend: {
+      orient: 'vertical',
+      left: 'left'
+    },
+    series: [
+      {
+        name: '用户数量',
+        type: 'pie',
+        radius: '50%',
+        data: chartData.value,
+        emphasis: {
+          itemStyle: {
+            shadowBlur: 10,
+            shadowOffsetX: 0,
+            shadowColor: 'rgba(0, 0, 0, 0.5)'
+          }
+        }
+      }
+    ]
+  }
+  chartInstance.setOption(option)
+}
+
+// 页面加载初始化
+onMounted(async () => {
+  await getUsers()
+  await nextTick()
+  getRoleStat()
+})
+
+// 窗口自适应图表
+window.addEventListener('resize', () => {
+  chartInstance?.resize()
+})
 
 const handleSizeChange =(value)=>{
   pageSize.value= value;
@@ -69,7 +150,7 @@ const removeUser=(row)=>{
               type: 'success',
               message: '删除成功',
             })
-            getUsers()
+            getUsers() // 自动刷新图表
           }
         })
       })
@@ -108,11 +189,10 @@ const removeUsers=()=>{
 
 const showUpdateDialog=(obj)=>{
   selectUser.value=JSON.parse(JSON.stringify(obj));
-  dialogVisible.value=true
-}
-
-const showAddDialog=(obj)=>{
-  selectUser.value=JSON.parse(JSON.stringify(obj));
+  imageUrl.value = ''
+  if(selectUser.value.avater){
+    imageUrl.value = 'http://127.0.0.1:8080' + selectUser.value.avater
+  }
   dialogVisible.value=true
 }
 
@@ -128,11 +208,12 @@ const updateUser=()=>{
 }
 
 const handleAdd = () => {
-  // 重置表单
+  // 重置表单，新增角色字段
   addUserForm.value = {
     loginName: '',
     password: '',
-    remark: ''
+    remark: '',
+    role: 'student'
   }
   addDialogVisible.value = true
 }
@@ -169,7 +250,14 @@ const handleSearch = () => {
   getUsers()
 }
 
+const handleAvatarSuccess = (response, uploadFile) => {
+  imageUrl.value = URL.createObjectURL(uploadFile.raw)
+  selectUser.value.avatar = response.url // 匹配数据库avatar字段
+}
 
+const beforeAvatarUpload = (rawFile) => {
+  return true
+}
 </script>
 
 <template>
@@ -179,6 +267,10 @@ const handleSearch = () => {
         <span>用户列表</span>
       </div>
     </template>
+
+    <!-- ECharts 图表区域 -->
+    <div id="roleChart" style="width:100%;height:400px;margin-bottom:20px;"></div>
+
     <div>
       <el-row>
         <el-col :span="12">
@@ -207,10 +299,15 @@ const handleSearch = () => {
         <el-table-column type="selection"/>
         <el-table-column prop="loginName" label="用户名" />
         <el-table-column prop="password" label="密码" />
+        <el-table-column prop="role" label="角色" />
         <el-table-column prop="remark" label="备注" />
+        <el-table-column label="头像">
+          <template #default="scope">
+            <el-avatar :size="50" :src="scope.row.avatar" />
+          </template>
+        </el-table-column>
         <el-table-column label="操作">
           <template #default="scope">
-
             <el-button type="danger" :icon="Delete" circle  @click="removeUser(scope.row)"/>
             <el-button type="primary" :icon="Edit" circle  @click="showUpdateDialog(scope.row)"/>
           </template>
@@ -220,14 +317,14 @@ const handleSearch = () => {
           v-model:current-page="pageNo"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50, 100]"
-          :size="size"
-          :background="true"
+          background
           layout="total, sizes, prev, pager, next, jumper"
           :total="totals"
           @size-change="handleSizeChange"
           @current-change="handleCurrentChange"
       />
     </div>
+
     <!--用户编辑框-->
     <el-dialog
         v-model="dialogVisible"
@@ -240,23 +337,41 @@ const handleSearch = () => {
           <el-form-item label="用户名">
             <el-input readonly v-model="selectUser.loginName"/>
           </el-form-item>
+          <el-form-item label="角色">
+            <el-select v-model="selectUser.role" placeholder="选择角色">
+              <el-option label="管理员" value="admin"/>
+              <el-option label="教师" value="teacher"/>
+              <el-option label="学生" value="student"/>
+            </el-select>
+          </el-form-item>
           <el-form-item label="密码">
             <el-input  v-model="selectUser.password"/>
           </el-form-item>
           <el-form-item label="备注">
             <el-input  v-model="selectUser.remark"/>
           </el-form-item>
+          <el-form-item label="头像">
+            <el-upload
+                class="avatar-uploader"
+                action="/api/file/upload"
+                :show-file-list="false"
+                :on-success="handleAvatarSuccess"
+                :before-upload="beforeAvatarUpload"
+            >
+              <img v-if="imageUrl" :src="imageUrl" class="avatar"/>
+              <el-icon v-else class="avatar-uploader-icon"><Plus/></el-icon>
+            </el-upload>
+          </el-form-item>
         </el-form>
       </span>
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="updateUser">
-            保存
-          </el-button>
+          <el-button type="primary" @click="updateUser">保存</el-button>
         </div>
       </template>
     </el-dialog>
+
     <!--添加用户对话框-->
     <el-dialog
         v-model="addDialogVisible"
@@ -268,6 +383,13 @@ const handleSearch = () => {
         <el-form-item label="用户名">
           <el-input v-model="addUserForm.loginName" placeholder="请输入用户名"/>
         </el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="addUserForm.role" placeholder="选择角色">
+            <el-option label="管理员" value="admin"/>
+            <el-option label="教师" value="teacher"/>
+            <el-option label="学生" value="student"/>
+          </el-select>
+        </el-form-item>
         <el-form-item label="密码">
           <el-input v-model="addUserForm.password" placeholder="请输入密码"/>
         </el-form-item>
@@ -278,9 +400,7 @@ const handleSearch = () => {
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="addDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="handleAddSubmit">
-            确认添加
-          </el-button>
+          <el-button type="primary" @click="handleAddSubmit">确认添加</el-button>
         </div>
       </template>
     </el-dialog>
@@ -288,4 +408,30 @@ const handleSearch = () => {
 </template>
 
 <style scoped lang="scss">
+.avatar-uploader .avatar {
+  width: 178px;
+  height: 178px;
+  display: block;
+}
+
+.avatar-uploader .el-upload {
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: var(--el-transition-duration-fast);
+}
+
+.avatar-uploader .el-upload:hover {
+  border-color: var(--el-color-primary);
+}
+
+.el-icon.avatar-uploader-icon {
+  font-size: 28px;
+  color: #8c939d;
+  width: 178px;
+  height: 178px;
+  text-align: center;
+}
 </style>
