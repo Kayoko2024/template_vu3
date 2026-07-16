@@ -256,17 +256,17 @@ const handleAddSubmit = () => {
   })
 }
 
-// ========== 弹窗关闭 ==========
+
 const handleClose = (done) => done()
 const handleAddClose = (done) => done()
 
-// ========== 搜索 ==========
+
 const handleSearch = () => {
   pageNo.value = 1
   getUsers()
 }
 
-// ========== 头像上传 ==========
+
 const handleAvatarSuccess = (response, uploadFile) => {
   imageUrl.value = URL.createObjectURL(uploadFile.raw)
   selectUser.value.avatar = response.url
@@ -281,7 +281,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
-  // 销毁两个图表实例，防止内存泄漏
+
   if (barChartInstance) {
     barChartInstance.dispose()
     barChartInstance = null
